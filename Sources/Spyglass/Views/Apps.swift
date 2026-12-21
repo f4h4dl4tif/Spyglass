@@ -122,9 +122,19 @@ struct UninstallerView: View {
     }
 
     func uninstall(_ a: AppEntry) {
+        guard Uninstaller.askForFullDiskAccessOnce() else { return }
         if let running = NSRunningApplication.runningApplications(withBundleIdentifier: a.bundleID).first { running.terminate(); Thread.sleep(forTimeInterval: 0.6) }
-        let urls = [a.url] + leftovers.filter { marked.contains($0.url) }.map(\.url)
-        FileOps.trash(urls, kind: .uninstall, title: "Uninstalled \(a.name)")
+        let r = Uninstaller.run(app: a.url, leftovers: leftovers.filter { marked.contains($0.url) }.map(\.url)) {
+            Uninstaller.askAdministrator($0, prompt: "Spyglass needs an administrator's approval to uninstall \(a.name).")
+        }
+        let log = ActivityLog.shared
+        guard r.appRemoved else {
+            log.show(r.cancelled ? "Uninstall cancelled. Nothing was removed." : "Couldn't uninstall \(a.name): \(r.failed.first?.reason ?? "macOS didn't allow it")")
+            return
+        }
+        let left = r.failed.count
+        log.record(.uninstall, "Uninstalled \(a.name)" + (left == 0 ? "" : " (\(left) protected item\(left == 1 ? "" : "s") left\(Uninstaller.hasFullDiskAccess ? "" : "; allow Full Disk Access to remove them"))"), moves: r.moves, bytes: r.bytes)
+        FileOps.changed()
         if resetPerms, !a.bundleID.isEmpty {
             let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil"); p.arguments = ["reset", "All", a.bundleID]; try? p.run()
         }
