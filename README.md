@@ -6,6 +6,7 @@ Universal (Apple Silicon + Intel), macOS 14+, no dependencies. The download is 2
 ## Build
     ./build.sh            # debug-ish release build into build/Spyglass.app
     ./package.sh          # universal .pkg, .dmg and .zip into dist/
+    swift test            # unit tests
 
 ## Layout
 - `Core/` file model, Spotlight queries + plain-English parser, undo-able file operations (Activity)

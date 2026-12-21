@@ -47,7 +47,7 @@ import AppKit
             readingsTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in
                 DispatchQueue.global(qos: .utility).async {
                     let c = SystemStats.cpu(), m = SystemStats.memory(), n = SystemStats.network()
-                    let title = String(format: " %d%%  %@  ↓%@", Int(c * 100), ["", "●", "◐", "", "○"][min(m.pressure, 4)], Fmt.size(Int64(n.0)).replacingOccurrences(of: " ", with: ""))
+                    let title = String(format: " %d%%  %@  ↓%@", Int(c * 100), ["", "●", "◐", "", "○"][min(m.pressure, 4)], Fmt.size(n.0).replacingOccurrences(of: " ", with: ""))
                     DispatchQueue.main.async { StatusItemController.shared.item?.button?.title = title }
                 }
             }

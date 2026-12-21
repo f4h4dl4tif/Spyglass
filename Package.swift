@@ -26,6 +26,7 @@ let package = Package(
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("UserNotifications"),
             ]
-        )
+        ),
+        .testTarget(name: "SpyglassTests", dependencies: ["Spyglass"], path: "Tests/SpyglassTests")
     ]
 )

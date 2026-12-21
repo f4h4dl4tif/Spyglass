@@ -23,15 +23,18 @@ struct Reading: Codable {
 }
 
 enum SystemStats {
-    private static var lastCPU: (user: UInt64, sys: UInt64, idle: UInt64, nice: UInt64)?
-    private static var lastNet: (i: UInt64, o: UInt64, t: Date)?
+    // Read from several background timers at once (menu bar, live page, history), so guarded by a lock.
+    private static let lock = NSLock()
+    private static var lastCPU: (user: UInt32, sys: UInt32, idle: UInt32, nice: UInt32)?
+    private static var counters = NetworkCounters()
 
     static func cpu() -> Double {
         var info = host_cpu_load_info()
         var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info_data_t>.size / MemoryLayout<integer_t>.size)
         let r = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, $0, &count) } }
         guard r == KERN_SUCCESS else { return 0 }
-        let now = (UInt64(info.cpu_ticks.0), UInt64(info.cpu_ticks.1), UInt64(info.cpu_ticks.2), UInt64(info.cpu_ticks.3))
+        let now = info.cpu_ticks   // 32-bit counters that roll over, so subtract them as 32-bit
+        lock.lock(); defer { lock.unlock() }
         defer { lastCPU = (now.0, now.1, now.2, now.3) }
         guard let l = lastCPU else { return 0 }
         let user = Double(now.0 &- l.user), sys = Double(now.1 &- l.sys), idle = Double(now.2 &- l.idle), nice = Double(now.3 &- l.nice)
@@ -56,21 +59,18 @@ enum SystemStats {
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return (0, 0) }
         defer { freeifaddrs(ifaddr) }
-        var i: UInt64 = 0, o: UInt64 = 0
+        var sample = NetworkCounters.Sample()
         var p: UnsafeMutablePointer<ifaddrs>? = first
         while let a = p {
             let name = String(cString: a.pointee.ifa_name)
             if a.pointee.ifa_addr?.pointee.sa_family == UInt8(AF_LINK), !name.hasPrefix("lo"), let d = a.pointee.ifa_data {
                 let data = d.assumingMemoryBound(to: if_data.self).pointee
-                i += UInt64(data.ifi_ibytes); o += UInt64(data.ifi_obytes)
+                sample[name] = (data.ifi_ibytes, data.ifi_obytes)
             }
             p = a.pointee.ifa_next
         }
-        let now = Date()
-        defer { lastNet = (i, o, now) }
-        guard let l = lastNet else { return (0, 0) }
-        let dt = max(now.timeIntervalSince(l.t), 0.1)
-        return (Double(i &- l.i) / dt, Double(o &- l.o) / dt)
+        lock.lock(); defer { lock.unlock() }
+        return counters.rates(sample, at: Date())
     }
 
     static func battery() -> (percent: Int?, health: Int?, cycles: Int?, charging: Bool) {
@@ -106,7 +106,7 @@ enum SystemStats {
         return r
     }
 
-    static func rate(_ bps: Double) -> String { Fmt.size(Int64(bps)) + "/s" }
+    static func rate(_ bps: Double) -> String { Fmt.size(bps) + "/s" }
 }
 
 struct HealthScore {

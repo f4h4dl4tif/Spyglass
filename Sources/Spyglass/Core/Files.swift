@@ -89,6 +89,8 @@ struct FileItem: Identifiable, Hashable {
 enum Fmt {
     static let bytes: ByteCountFormatter = { let f = ByteCountFormatter(); f.countStyle = .file; return f }()
     static func size(_ b: Int64) -> String { bytes.string(fromByteCount: b) }
+    /// For computed amounts such as speeds. Int64(_:) crashes on NaN, infinity and huge values, so those are clamped.
+    static func size(_ b: Double) -> String { size(b.isNaN ? 0 : Int64(min(max(b, 0), 1e18))) }
     static let date: DateFormatter = { let f = DateFormatter(); f.dateStyle = .medium; f.timeStyle = .short; f.doesRelativeDateFormatting = true; return f }()
     static let relative = RelativeDateTimeFormatter()
     static func when(_ d: Date) -> String { d == .distantPast ? "--" : date.string(from: d) }

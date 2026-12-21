@@ -617,7 +617,7 @@ struct MediaInfoTool: View {
         Task {
             let a = AVURLAsset(url: u)
             var r: [(String, String)] = [("Size", Fmt.size(FileItem(url: u)?.size ?? 0))]
-            if let d = try? await a.load(.duration) { let s = Int(d.seconds); r.append(("Duration", String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60))) }
+            if let d = try? await a.load(.duration), d.seconds.isFinite { let s = Int(d.seconds); r.append(("Duration", String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60))) }
             for t in (try? await a.loadTracks(withMediaType: .video)) ?? [] {
                 if let s = try? await t.load(.naturalSize) { r.append(("Resolution", "\(Int(abs(s.width))) × \(Int(abs(s.height)))")) }
                 if let f = try? await t.load(.nominalFrameRate) { r.append(("Frame rate", String(format: "%.2f fps", f))) }
