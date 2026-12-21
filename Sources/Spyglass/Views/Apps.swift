@@ -122,19 +122,18 @@ struct UninstallerView: View {
     }
 
     func uninstall(_ a: AppEntry) {
-        guard Uninstaller.askForFullDiskAccessOnce() else { return }
-        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: a.bundleID).first { running.terminate(); Thread.sleep(forTimeInterval: 0.6) }
-        let r = Uninstaller.run(app: a.url, leftovers: leftovers.filter { marked.contains($0.url) }.map(\.url)) {
-            Uninstaller.askAdministrator($0, prompt: "Spyglass needs an administrator's approval to uninstall \(a.name).")
-        }
         let log = ActivityLog.shared
+        guard Uninstaller.quit(bundleID: a.bundleID) else { log.show("\(a.name) is still open. Quit it, then try again."); return }
+        let r = Uninstaller.run(app: a.url, leftovers: leftovers.filter { marked.contains($0.url) }.map(\.url), finder: Uninstaller.trashWithFinder)
         guard r.appRemoved else {
             log.show(r.cancelled ? "Uninstall cancelled. Nothing was removed." : "Couldn't uninstall \(a.name): \(r.failed.first?.reason ?? "macOS didn't allow it")")
             return
         }
         let left = r.failed.count
-        log.record(.uninstall, "Uninstalled \(a.name)" + (left == 0 ? "" : " (\(left) protected item\(left == 1 ? "" : "s") left\(Uninstaller.hasFullDiskAccess ? "" : "; allow Full Disk Access to remove them"))"), moves: r.moves, bytes: r.bytes)
+        let title = "Uninstalled \(a.name)" + (left == 0 ? "" : " (\(left) protected item\(left == 1 ? "" : "s") left)")
+        if log.record(.uninstall, title, moves: r.moves, bytes: r.bytes) == nil { log.show(title) }
         FileOps.changed()
+        defer { Uninstaller.offerFullDiskAccessOnce(app: a.name, left: left) }
         if resetPerms, !a.bundleID.isEmpty {
             let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil"); p.arguments = ["reset", "All", a.bundleID]; try? p.run()
         }

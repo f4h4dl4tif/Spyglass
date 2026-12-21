@@ -78,8 +78,8 @@ private struct LibrarySettings: View {
         Form {
             Section("Folder access") {
                 ForEach(access, id: \.0) { n, ok in HStack { Text(n); Spacer(); Label(ok ? "Allowed" : "Not allowed", systemImage: ok ? "checkmark.circle.fill" : "xmark.circle").foregroundStyle(ok ? .green : .orange) } }
-                Button("Open Full Disk Access Settings") { Uninstaller.openFullDiskAccessSettings() }
-                Text("Optional. Full Disk Access lets Space Map and Clean Up see every folder, and App Uninstaller remove protected files.").font(.caption).foregroundStyle(.secondary)
+                Button("Open Full Disk Access Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!) }
+                Text("Optional. Full Disk Access lets Space Map and Clean Up see every folder.").font(.caption).foregroundStyle(.secondary)
             }
             Toggle("Show cloud drives (Google Drive, Dropbox, OneDrive, Box, iCloud Drive)", isOn: $cloud)
             Toggle("Keep a week of Mac Health history", isOn: $history)
@@ -120,13 +120,17 @@ private struct AdvancedSettings: View {
         .formStyle(.grouped)
         .confirmationDialog("Move Spyglass and its data to the Trash, then quit?", isPresented: $confirmUninstall) {
             Button("Uninstall", role: .destructive) {
-                let r = Uninstaller.run(app: Bundle.main.bundleURL, leftovers: [Places.support]) {
-                    Uninstaller.askAdministrator($0, prompt: "Spyglass needs an administrator's approval to uninstall itself.")
+                let me = Bundle.main.bundleURL
+                if (try? FileManager.default.trashItem(at: me, resultingItemURL: nil)) == nil {
+                    // Installed from the .pkg: only Finder may remove it, and not while it is open.
+                    let a = NSAlert()
+                    a.messageText = "Drag Spyglass to the Trash to finish"
+                    a.informativeText = "macOS protects this copy, so Spyglass can't remove itself. It will quit and show itself in Finder. Drag it to the Trash and enter your password."
+                    a.addButton(withTitle: "Quit and Show in Finder"); a.addButton(withTitle: "Cancel")
+                    guard a.runModal() == .alertFirstButtonReturn else { return }
+                    NSWorkspace.shared.activateFileViewerSelecting([me])
                 }
-                guard r.appRemoved else {
-                    ActivityLog.shared.show(r.cancelled ? "Uninstall cancelled. Nothing was removed." : "Couldn't uninstall Spyglass: \(r.failed.first?.reason ?? "macOS didn't allow it")")
-                    return
-                }
+                try? FileManager.default.trashItem(at: Places.support, resultingItemURL: nil)
                 if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
                 NSApp.terminate(nil)
             }

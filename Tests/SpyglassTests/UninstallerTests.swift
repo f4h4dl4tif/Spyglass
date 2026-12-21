@@ -12,7 +12,7 @@ import XCTest
         try fm.createDirectory(at: trash, withIntermediateDirectories: true)
     }
     override func tearDown() async throws {
-        _ = sh("/bin/chmod -R u+rwX \(Uninstaller.shellQuote(dir.path)); /bin/rm -rf \(Uninstaller.shellQuote(dir.path))")
+        _ = sh("/bin/chmod -R u+rwX \(quote(dir.path)); /bin/rm -rf \(quote(dir.path))")
     }
 
     private func makeApp(_ name: String, in sub: String = "apps", locked: Bool) throws -> URL {
@@ -22,27 +22,32 @@ import XCTest
         if locked { try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: u.path) }
         return u
     }
-    private func sh(_ c: String) -> Uninstaller.Approval {
+    private func sh(_ c: String) -> Bool {
         let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sh"); p.arguments = ["-c", c]
-        try! p.run(); p.waitUntilExit()
-        return p.terminationStatus == 0 ? .approved : .failed("exit \(p.terminationStatus)")
+        try! p.run(); p.waitUntilExit(); return p.terminationStatus == 0
+    }
+    private func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+    /// Stands in for Finder with an approved password: unlocks each item and moves it.
+    private func fakeFinder(_ urls: [URL]) -> Uninstaller.FinderReply {
+        .done(trashed: urls.map { u in
+            let to = trash.appendingPathComponent(u.lastPathComponent).path
+            XCTAssertTrue(sh("/bin/chmod u+w \(quote(u.path)); /bin/mv \(quote(u.path)) \(quote(to))"))
+            return to
+        })
     }
     private func cleanTrash(_ r: Uninstaller.Result) { for m in r.moves { try? fm.removeItem(atPath: m.to) } }
 
-    func testProtectedAppIsRemovedWithOneApproval() throws {
-        let app = try makeApp("It's \"Odd\" $HOME `x` \\ App.app", locked: true)
-        let extra = try makeApp("Left over", in: "support", locked: true)
-        XCTAssertThrowsError(try fm.trashItem(at: app, resultingItemURL: nil))   // what 1.2.1 did
-        var asked = 0
-        let r = Uninstaller.run(app: app, leftovers: [extra]) { asked += 1; return sh($0) }
-        defer { cleanTrash(r) }
-        XCTAssertEqual(asked, 1)
-        XCTAssertTrue(r.appRemoved); XCTAssertTrue(r.failed.isEmpty); XCTAssertEqual(r.moves.count, 2)
-        XCTAssertFalse(fm.fileExists(atPath: app.path)); XCTAssertFalse(fm.fileExists(atPath: extra.path))
+    func testProtectedAppUsesOneFinderRequest() throws {
+        let app = try makeApp("Odd.app", locked: true), extra = try makeApp("Left over", in: "support", locked: true)
+        XCTAssertThrowsError(try fm.trashItem(at: app, resultingItemURL: nil))
+        var asked: [[URL]] = []
+        let r = Uninstaller.run(app: app, leftovers: [extra]) { asked.append($0); return self.fakeFinder($0) }
+        XCTAssertEqual(asked, [[app, extra]])
+        XCTAssertTrue(r.appRemoved); XCTAssertTrue(r.failed.isEmpty); XCTAssertEqual(r.moves.map(\.from), [app.path, extra.path])
     }
-    func testOrdinaryAppNeedsNoApproval() throws {
+    func testOrdinaryAppNeedsNoFinder() throws {
         let app = try makeApp("Plain-\(UUID().uuidString).app", locked: false)
-        let r = Uninstaller.run(app: app, leftovers: []) { _ in XCTFail("asked for approval"); return .cancelled }
+        let r = Uninstaller.run(app: app, leftovers: []) { _ in XCTFail("asked Finder"); return .cancelled }
         defer { cleanTrash(r) }
         XCTAssertTrue(r.appRemoved)
     }
@@ -50,29 +55,34 @@ import XCTest
         let app = try makeApp("Keep.app", locked: true), data = try makeApp("Data", in: "support", locked: false)
         let r = Uninstaller.run(app: app, leftovers: [data]) { _ in .cancelled }
         XCTAssertTrue(r.cancelled); XCTAssertFalse(r.appRemoved); XCTAssertTrue(r.moves.isEmpty)
-        XCTAssertTrue(fm.fileExists(atPath: app.path)); XCTAssertTrue(fm.fileExists(atPath: data.path))
-    }
-    func testDataIsKeptWhenTheAppCantBeRemoved() throws {
-        let app = try makeApp("Stuck.app", locked: true), data = try makeApp("Data", in: "support", locked: false)
-        let r = Uninstaller.run(app: app, leftovers: [data]) { _ in .failed("no") }
-        XCTAssertFalse(r.appRemoved); XCTAssertEqual(r.failed.first?.reason, "no")
         XCTAssertTrue(fm.fileExists(atPath: data.path))
     }
-    func testAppInAProtectedFolderIsMovedByTheApprovedCommand() throws {
-        let app = try makeApp("Util.app", in: "Utilities", locked: false)
-        let parent = app.deletingLastPathComponent()
-        try fm.createDirectory(at: trash.appendingPathComponent("Util.app"), withIntermediateDirectories: true)   // name already taken
-        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: parent.path)
-        // Unlock the parent just for the command, standing in for administrator rights.
-        let r = Uninstaller.run(app: app, leftovers: [], trash: trash) { sh("/bin/chmod 755 \(Uninstaller.shellQuote(parent.path)); " + $0) }
-        XCTAssertTrue(r.appRemoved); XCTAssertEqual(try fm.contentsOfDirectory(atPath: trash.path).count, 2)
+    func testDataIsKeptWhenFinderSaysDoneButTheAppIsStillThere() throws {
+        let app = try makeApp("Stuck.app", locked: true), data = try makeApp("Data", in: "support", locked: false)
+        let r = Uninstaller.run(app: app, leftovers: [data]) { _ in .done(trashed: []) }
+        XCTAssertFalse(r.appRemoved); XCTAssertEqual(r.failed.count, 1)
+        XCTAssertTrue(fm.fileExists(atPath: data.path))
     }
-    func testLinkedFilesOutsideTheAppAreUntouched() throws {
-        let outside = dir.appendingPathComponent("outside"); try Data().write(to: outside)
-        try fm.setAttributes([.posixPermissions: 0o400], ofItemAtPath: outside.path)
-        let app = try makeApp("Link.app", locked: false)
-        try fm.createSymbolicLink(at: app.appendingPathComponent("l"), withDestinationURL: outside)
-        XCTAssertEqual(sh(Uninstaller.script(own: [app], move: [])), .approved)
-        XCTAssertEqual(try fm.attributesOfItem(atPath: outside.path)[.posixPermissions] as? Int, 0o400)
+    /// Evernote's containers: a second Finder request meant a second password and a permission error.
+    func testProtectedLeftoversNeverCauseASecondFinderRequest() throws {
+        let app = try makeApp("App.app", locked: true)
+        let data = dir.appendingPathComponent("protected"); try Data().write(to: data)
+        try fm.setAttributes([.immutable: true], ofItemAtPath: data.path)
+        defer { try? fm.setAttributes([.immutable: false], ofItemAtPath: data.path) }
+        var asked: [[URL]] = []
+        let r = Uninstaller.run(app: app, leftovers: [data]) { asked.append($0); return self.fakeFinder($0) }
+        XCTAssertEqual(asked, [[app]])
+        XCTAssertTrue(r.appRemoved); XCTAssertFalse(r.cancelled); XCTAssertEqual(r.failed.map(\.url), [data])
+    }
+    /// Really asks Finder, with names that would break careless quoting.
+    func testFinderTrashesAndPutsBack() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["FINDER_TESTS"] == "1", "set FINDER_TESTS=1 to control Finder")
+        let id = UUID().uuidString.prefix(6)
+        let a = try makeApp("It's \"Odd\" $HOME `x` \\ \(id).app", locked: false), b = try makeApp("Two \(id).app", locked: false)
+        guard case .done(let t) = Uninstaller.trashWithFinder([a, b]) else { return XCTFail("Finder refused") }
+        XCTAssertEqual(t.count, 2); XCTAssertFalse(Uninstaller.exists(a)); XCTAssertFalse(Uninstaller.exists(b))
+        XCTAssertTrue(t.allSatisfy { Uninstaller.exists(URL(fileURLWithPath: $0)) })
+        XCTAssertTrue(Uninstaller.putBackWithFinder(URL(fileURLWithPath: t[0]), to: a))
+        XCTAssertTrue(Uninstaller.putBackWithFinder(URL(fileURLWithPath: t[1]), to: b))
     }
 }

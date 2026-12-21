@@ -70,7 +70,7 @@ struct ActivityEntry: Codable, Identifiable, Hashable {
             if let from = m.from {
                 let dest = URL(fileURLWithPath: from)
                 try? fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-                do { try fm.moveItem(at: to, to: dest) } catch { failed += 1 }
+                do { try fm.moveItem(at: to, to: dest) } catch { if entries[i].kind != .uninstall || !Uninstaller.putBackWithFinder(to, to: dest) { failed += 1 } }
             } else {
                 do { try fm.trashItem(at: to, resultingItemURL: nil) } catch { failed += 1 }
             }
